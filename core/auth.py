@@ -82,6 +82,10 @@ def _login_view():
             '<div class="s">Hệ thống điểm danh học sinh thông minh – vui lòng đăng nhập</div></div>',
             unsafe_allow_html=True,
         )
+        from core.demo import is_demo, login_hint
+
+        if is_demo() and login_hint():
+            st.info(f"**Bản dùng thử.** {login_hint()}", icon=":material/science:")
         if config is None:
             st.error(
                 "Chưa cấu hình tài khoản đăng nhập. Chạy `python scripts/set_password.py` "

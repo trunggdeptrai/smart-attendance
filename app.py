@@ -37,6 +37,12 @@ ensure_runtime_directories()
 initialize_database()
 initialize_attendance_logs()
 
+from core.demo import BANNER, is_demo, seed_demo_data  # noqa: E402
+
+DEMO = is_demo()
+if DEMO:
+    seed_demo_data()
+
 @st.cache_resource(show_spinner=False)
 def _warm_up_in_background():
     """Nạp trước thư viện nặng và mô hình (một lần mỗi máy chủ) để lần mở trang đầu không phải chờ."""
@@ -86,4 +92,6 @@ pages = {
 }
 
 navigation = st.navigation(pages, position="sidebar")
+if DEMO:
+    st.warning(BANNER, icon=":material/science:")
 navigation.run()
