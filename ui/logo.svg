@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="96" viewBox="0 0 420 96">
+  <rect x="4" y="8" width="80" height="80" rx="20" fill="#2563EB"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 34v-6a6 6 0 0 1 6-6h6M56 22h6a6 6 0 0 1 6 6v6M68 62v6a6 6 0 0 1-6 6h-6M32 74h-6a6 6 0 0 1-6-6v-6"/>
+    <path d="M32 50l8 8 16-17"/>
+  </g>
+  <text x="100" y="47" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="700" fill="#FFFFFF" letter-spacing="0.5">SMART</text>
+  <text x="100" y="80" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="600" fill="#93C5FD" letter-spacing="3">ATTENDANCE</text>
+</svg>

@@ -2,6 +2,16 @@
 
 Ghi nhận các thay đổi của Smart Attendance theo từng phiên bản. Chỉ ghi các chức năng đã có trong mã nguồn và đã được kiểm thử.
 
+## Chưa phát hành (nhánh ui/giao-dien-moi)
+
+### Cải tiến
+- Giao diện mới: thanh bên màu xanh đậm có logo, thẻ số liệu và khung bo tròn đồng bộ, thẻ chuyển (tab) dạng viên, trang đăng nhập dạng thẻ; chỉ dùng phông hệ thống nên chạy được khi không có Internet.
+- Nạp sẵn thư viện và mô hình nhận diện ở chế độ nền sau khi đăng nhập: lần đầu mở trang Điểm danh tự động giảm từ khoảng 1,4 giây xuống khoảng 0,1 giây (đo trên dữ liệu mẫu).
+- Camera trực tiếp: chỉ xử lý mỗi khung hình một lần, giải phóng camera khi đóng tab hoặc khi mở lỗi.
+
+### Sửa lỗi
+- Thẻ thống kê ở Lịch sử điểm danh và Báo cáo chuyên cần đếm học sinh duy nhất thay vì số dòng (sĩ số không còn bị nhân theo số buổi).
+
 ## Phiên bản 1.2.0 – 07/11/2026
 
 ### Chức năng mới

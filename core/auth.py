@@ -68,10 +68,20 @@ def _login_view():
     import streamlit as st
 
     config = load_auth_config()
-    _, center, _ = st.columns([1, 1.2, 1])
+    _, center, _ = st.columns([1, 1.15, 1])
     with center:
-        st.title("SMART ATTENDANCE")
-        st.caption("Hệ thống điểm danh học sinh thông minh – vui lòng đăng nhập")
+        import base64
+        from pathlib import Path
+
+        icon = Path(__file__).resolve().parent.parent / "ui" / "logo_icon.svg"
+        icon_b64 = base64.b64encode(icon.read_bytes()).decode() if icon.exists() else ""
+        st.markdown(
+            '<div class="sa-login-brand">'
+            + (f'<img src="data:image/svg+xml;base64,{icon_b64}" alt="">' if icon_b64 else "")
+            + '<div class="t">SMART ATTENDANCE</div>'
+            '<div class="s">Hệ thống điểm danh học sinh thông minh – vui lòng đăng nhập</div></div>',
+            unsafe_allow_html=True,
+        )
         if config is None:
             st.error(
                 "Chưa cấu hình tài khoản đăng nhập. Chạy `python scripts/set_password.py` "

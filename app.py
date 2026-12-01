@@ -19,7 +19,7 @@ if runtime_error:
 from core.paths import ensure_runtime_directories
 from db.attendance_repo import initialize_attendance_logs
 from db.database import initialize_database
-from ui.styles import apply_custom_css
+from ui.styles import apply_brand, apply_custom_css
 
 st.set_page_config(
     page_title="SMART ATTENDANCE – HỆ THỐNG ĐIỂM DANH HỌC SINH THÔNG MINH",
@@ -37,7 +37,26 @@ ensure_runtime_directories()
 initialize_database()
 initialize_attendance_logs()
 
-st.sidebar.title("SMART ATTENDANCE")
+@st.cache_resource(show_spinner=False)
+def _warm_up_in_background():
+    """Nạp trước thư viện nặng và mô hình (một lần mỗi máy chủ) để lần mở trang đầu không phải chờ."""
+    import threading
+
+    def work():
+        import plotly.graph_objects  # noqa: F401  (Trang tổng quan)
+        import core.face_detect  # noqa: F401  (OpenCV)
+        from core import face_recognizer
+        try:
+            face_recognizer.load_model()
+        except FileNotFoundError:  # chưa huấn luyện mô hình
+            pass
+
+    threading.Thread(target=work, daemon=True, name="warm-up").start()
+    return True
+
+
+_warm_up_in_background()
+apply_brand()
 st.sidebar.caption("Hệ thống điểm danh học sinh thông minh")
 
 pages = {

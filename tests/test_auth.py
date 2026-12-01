@@ -45,7 +45,7 @@ class AppGateTests(unittest.TestCase):
     def test_app_shows_only_login_form_before_login(self):
         at = self._app().run()
         self.assertEqual(len(at.exception), 0)
-        self.assertEqual(at.title[0].value, "SMART ATTENDANCE")
+        self.assertTrue(any("SMART ATTENDANCE" in m.value for m in at.markdown))  # khối logo trang đăng nhập
         self.assertEqual(len(at.text_input), 2)
         self.assertNotIn("Trang tổng quan", [t.value for t in at.title])
 
