@@ -197,7 +197,7 @@ def render_camera():
 
     if result and result.get("kind") == "status":
         status = result.get("status", "")
-        if status and not status.startswith("Camera đang hoạt động") and not status.startswith("Camera đã sẵn sàng"):
+        if status and not status.startswith(("Camera đang hoạt động", "Camera đã sẵn sàng")):
             ss["auto_camera_error"] = status
     elif result and result.get("kind") == "frame":
         frame_id = int(result.get("frame_id", 0))

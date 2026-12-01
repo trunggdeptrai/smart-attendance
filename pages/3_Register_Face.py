@@ -177,7 +177,7 @@ with capture_tab:
         capture_to_save = None
         if result and result.get("kind") == "status":
             status = result.get("status", "")
-            if status and not status.startswith("Camera đang hoạt động"):
+            if status and not status.startswith(("Camera đang hoạt động", "Camera đã sẵn sàng")):
                 st.session_state["register_face_camera_error"] = status
         elif result and result.get("kind") == "capture":
             request_id = int(result.get("capture_request_id", 0))

@@ -4,11 +4,10 @@ import streamlit as st
 
 from core.camera_stream import (
     STREAM_FRAME_INTERVAL,
-    STREAM_SLEEP_INTERVAL,
     clear_prediction_cache,
     get_or_create_camera,
     get_or_update_prediction,
-    read_camera_frame,
+    release_camera_when_stopped,
     release_camera,
     release_inactive_cameras,
     render_stream_frame,
@@ -144,125 +143,133 @@ else:
         last_rendered_faces = -1
         last_rendered_pred_id = None
 
-        while st.session_state.get(f"{PAGE_KEY}_is_running", False):
-            ret, frame = read_camera_frame(cap)
-            if not ret or frame is None:
-                video_placeholder.warning("Đang chờ khung hình...")
-                time.sleep(0.03)
-                continue
+        last_frame_time = 0.0
+        with release_camera_when_stopped(st.session_state, PAGE_KEY):
+            while st.session_state.get(f"{PAGE_KEY}_is_running", False):
+                if not cap.isOpened():
+                    st.session_state[f"{PAGE_KEY}_is_running"] = False
+                    release_camera(st.session_state, PAGE_KEY)
+                    clear_prediction_cache(st.session_state, PAGE_KEY)
+                    video_placeholder.error("Camera bị ngắt kết nối. Bấm 'Bắt đầu kiểm tra' để thử lại.")
+                    break
+                # Chờ khung hình MỚI: mỗi khung chỉ phát hiện/nhận diện 1 lần, không quay vòng tốn CPU.
+                ret, frame, last_frame_time = cap.wait_for_new_frame(last_frame_time)
+                if not ret or frame is None:
+                    if time.monotonic() - last_frame_time > 1.5:
+                        video_placeholder.warning("Đang chờ khung hình...")
+                    continue
 
-            frame_counter += 1
-            faces_list = update_detected_faces(st.session_state, PAGE_KEY, frame, detect_faces)
-            annotated_frame = frame.copy()
+                frame_counter += 1
+                faces_list = update_detected_faces(st.session_state, PAGE_KEY, frame, detect_faces)
+                annotated_frame = frame.copy()
 
-            prediction = None
-            is_new_prediction = False
-            model_error = False
-
-            try:
-                prediction, is_new_prediction = get_or_update_prediction(
-                    st.session_state,
-                    PAGE_KEY,
-                    frame,
-                    faces_list,
-                    crop_and_resize_face,
-                    predict_face,
-                    camera_index=selected_camera_index,
-                    padding_ratio=RECOGNITION_PADDING_RATIO,
-                )
-            except Exception:
                 prediction = None
                 is_new_prediction = False
-                model_error = True
+                model_error = False
 
-            # Vẽ Bounding Box trực quan theo trạng thái nhận diện thực tế
-            for (x, y, w, h) in faces_list:
-                if len(faces_list) > 1:
-                    label_text = f"Nhiều khuôn mặt ({len(faces_list)})"
-                    box_color = (0, 165, 255)  # Màu cam cảnh báo
-                elif model_error:
-                    label_text = "Lỗi mô hình"
-                    box_color = (0, 0, 255)    # Màu đỏ lỗi
-                elif prediction is not None:
-                    if prediction.get("is_match", False):
-                        label_text = f"{prediction['display_code']} ({prediction['confidence']:.2f})"
-                        box_color = (0, 255, 0)  # Màu xanh lá nhận diện chuẩn xác
+                try:
+                    prediction, is_new_prediction = get_or_update_prediction(
+                        st.session_state,
+                        PAGE_KEY,
+                        frame,
+                        faces_list,
+                        crop_and_resize_face,
+                        predict_face,
+                        camera_index=selected_camera_index,
+                        padding_ratio=RECOGNITION_PADDING_RATIO,
+                    )
+                except Exception:
+                    prediction = None
+                    is_new_prediction = False
+                    model_error = True
+
+                # Vẽ Bounding Box trực quan theo trạng thái nhận diện thực tế
+                for (x, y, w, h) in faces_list:
+                    if len(faces_list) > 1:
+                        label_text = f"Nhiều khuôn mặt ({len(faces_list)})"
+                        box_color = (0, 165, 255)  # Màu cam cảnh báo
+                    elif model_error:
+                        label_text = "Lỗi mô hình"
+                        box_color = (0, 0, 255)    # Màu đỏ lỗi
+                    elif prediction is not None:
+                        if prediction.get("is_match", False):
+                            label_text = f"{prediction['display_code']} ({prediction['confidence']:.2f})"
+                            box_color = (0, 255, 0)  # Màu xanh lá nhận diện chuẩn xác
+                        else:
+                            label_text = f"Chưa nhận diện ({prediction['confidence']:.2f})"
+                            box_color = (0, 0, 255)  # Màu đỏ chưa đăng ký
                     else:
-                        label_text = f"Chưa nhận diện ({prediction['confidence']:.2f})"
-                        box_color = (0, 0, 255)  # Màu đỏ chưa đăng ký
-                else:
-                    # Đang quét / phân tích khuôn mặt lần đầu (chưa có kết quả)
-                    label_text = "Đang quét..."
-                    box_color = (0, 215, 255)  # Màu vàng cam đang quét
+                        # Đang quét / phân tích khuôn mặt lần đầu (chưa có kết quả)
+                        label_text = "Đang quét..."
+                        box_color = (0, 215, 255)  # Màu vàng cam đang quét
 
-                cv2.rectangle(annotated_frame, (x, y), (x + w, y + h), box_color, 2)
+                    cv2.rectangle(annotated_frame, (x, y), (x + w, y + h), box_color, 2)
+                    cv2.putText(
+                        annotated_frame,
+                        label_text,
+                        (x, max(20, y - 10)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.8,
+                        box_color,
+                        2,
+                    )
+
+                elapsed = time.time() - fps_start
+                fps = frame_counter / elapsed if elapsed > 0 else 0
                 cv2.putText(
                     annotated_frame,
-                    label_text,
-                    (x, max(20, y - 10)),
+                    f"LIVE: {fps:.1f} FPS | Faces: {len(faces_list)}",
+                    (10, 30),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.8,
-                    box_color,
+                    0.9,
+                    (0, 255, 0),
                     2,
                 )
 
-            elapsed = time.time() - fps_start
-            fps = frame_counter / elapsed if elapsed > 0 else 0
-            cv2.putText(
-                annotated_frame,
-                f"LIVE: {fps:.1f} FPS | Faces: {len(faces_list)}",
-                (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.9,
-                (0, 255, 0),
-                2,
-            )
+                # Điều tiết hiển thị video Zero-Delay (Golden FPS ~14.7 FPS, Turbo-JPEG nhẹ ~20KB)
+                now = time.time()
+                if now - last_video_time >= STREAM_FRAME_INTERVAL:
+                    render_stream_frame(video_placeholder, annotated_frame)
+                    last_video_time = now
 
-            # Điều tiết hiển thị video Zero-Delay (Golden FPS ~14.7 FPS, Turbo-JPEG nhẹ ~20KB)
-            now = time.time()
-            if now - last_video_time >= STREAM_FRAME_INTERVAL:
-                render_stream_frame(video_placeholder, annotated_frame)
-                last_video_time = now
+                # Điều tiết cập nhật widget trạng thái: chỉ vẽ lại khi có kết quả mới, đổi số mặt, hoặc định kỳ 0.25s
+                pred_id = (prediction.get("display_code"), prediction.get("is_match")) if prediction else None
+                ui_needed = (
+                    is_new_prediction
+                    or len(faces_list) != last_rendered_faces
+                    or pred_id != last_rendered_pred_id
+                    or (now - last_ui_time >= 0.25)
+                )
 
-            # Điều tiết cập nhật widget trạng thái: chỉ vẽ lại khi có kết quả mới, đổi số mặt, hoặc định kỳ 0.25s
-            pred_id = (prediction.get("display_code"), prediction.get("is_match")) if prediction else None
-            ui_needed = (
-                is_new_prediction
-                or len(faces_list) != last_rendered_faces
-                or pred_id != last_rendered_pred_id
-                or (now - last_ui_time >= 0.25)
-            )
+                if ui_needed:
+                    last_ui_time = now
+                    last_rendered_faces = len(faces_list)
+                    last_rendered_pred_id = pred_id
 
-            if ui_needed:
-                last_ui_time = now
-                last_rendered_faces = len(faces_list)
-                last_rendered_pred_id = pred_id
+                    with status_card_placeholder.container(border=True):
+                        st.subheader("Trạng thái nhận diện")
+                        metric_col_1, metric_col_2 = st.columns(2)
+                        metric_col_1.metric("Camera", selected_camera_index + 1)
+                        metric_col_2.metric("Số khuôn mặt", len(faces_list))
 
-                with status_card_placeholder.container(border=True):
-                    st.subheader("Trạng thái nhận diện")
-                    metric_col_1, metric_col_2 = st.columns(2)
-                    metric_col_1.metric("Camera", selected_camera_index + 1)
-                    metric_col_2.metric("Số khuôn mặt", len(faces_list))
-
-                    if len(faces_list) == 0:
-                        st.write("**Trạng thái:** Đang tìm khuôn mặt...")
-                        st.caption("Hãy đứng thẳng trước camera.")
-                    elif len(faces_list) > 1:
-                        st.write("**Trạng thái:** Phát hiện nhiều khuôn mặt")
-                        st.warning(f"Phát hiện {len(faces_list)} khuôn mặt. Vui lòng chỉ để 1 người trong khung hình.")
-                    elif model_error:
-                        st.error("Lỗi khi chạy mô hình nhận diện.")
-                    elif prediction is None:
-                        st.write("**Trạng thái:** Đang phân tích...")
-                        st.info("🔍 Đang nhận diện khuôn mặt, vui lòng giữ yên...")
-                    else:
-                        if prediction.get("is_match", False):
-                            st.success(f"Khớp học sinh: **{prediction['display_code']}**")
-                            st.write(f"**Khoảng cách:** {prediction['confidence']:.2f}")
-                            st.write(f"**Ngưỡng:** {prediction['match_threshold']:.2f}")
+                        if len(faces_list) == 0:
+                            st.write("**Trạng thái:** Đang tìm khuôn mặt...")
+                            st.caption("Hãy đứng thẳng trước camera.")
+                        elif len(faces_list) > 1:
+                            st.write("**Trạng thái:** Phát hiện nhiều khuôn mặt")
+                            st.warning(f"Phát hiện {len(faces_list)} khuôn mặt. Vui lòng chỉ để 1 người trong khung hình.")
+                        elif model_error:
+                            st.error("Lỗi khi chạy mô hình nhận diện.")
+                        elif prediction is None:
+                            st.write("**Trạng thái:** Đang phân tích...")
+                            st.info("🔍 Đang nhận diện khuôn mặt, vui lòng giữ yên...")
                         else:
-                            st.warning("Kết quả: **Chưa nhận diện**")
-                            st.write(f"**Khoảng cách:** {prediction['confidence']:.2f}")
-                            st.write(f"**Ngưỡng:** {prediction['match_threshold']:.2f}")
+                            if prediction.get("is_match", False):
+                                st.success(f"Khớp học sinh: **{prediction['display_code']}**")
+                                st.write(f"**Khoảng cách:** {prediction['confidence']:.2f}")
+                                st.write(f"**Ngưỡng:** {prediction['match_threshold']:.2f}")
+                            else:
+                                st.warning("Kết quả: **Chưa nhận diện**")
+                                st.write(f"**Khoảng cách:** {prediction['confidence']:.2f}")
+                                st.write(f"**Ngưỡng:** {prediction['match_threshold']:.2f}")
 
-            time.sleep(STREAM_SLEEP_INTERVAL)

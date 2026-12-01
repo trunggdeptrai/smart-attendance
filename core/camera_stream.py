@@ -9,7 +9,8 @@ os.environ["MKL_NUM_THREADS"] = "2"
 import cv2
 import threading
 import time
-from collections.abc import MutableMapping
+from collections.abc import Iterator, MutableMapping
+from contextlib import contextmanager
 from typing import Optional, Tuple, List, Dict, Any
 
 CAMERA_FRAME_WIDTH = 640
@@ -112,6 +113,9 @@ class ThreadedCameraReader:
         self.last_error: Optional[str] = None
         self.running = False
         self.lock = threading.Lock()
+        # Báo cho vòng lặp hiển thị biết khi có khung hình MỚI (thay vì hỏi liên tục 100 lần/giây
+        # và xử lý lặp lại cùng một khung hình).
+        self.new_frame = threading.Condition(self.lock)
         self.thread = None
 
         if self.cap.isOpened():
@@ -127,24 +131,52 @@ class ThreadedCameraReader:
             self.running = True
             self.thread = threading.Thread(target=self._capture_worker, daemon=True)
             self.thread.start()
+        else:
+            # Mở thất bại: vẫn release để Windows không giữ handle camera.
+            self.cap.release()
+            self.cap = None
 
     def _capture_worker(self):
-        while self.running and self.cap.isOpened():
+        cap = self.cap
+        while self.running and cap is not None and cap.isOpened():
             try:
-                ret, frame = self.cap.read()
+                ret, frame = cap.read()
             except (cv2.error, OSError) as error:
                 self.last_error = str(error)
                 self.running = False
                 break
             if ret and frame is not None:
-                with self.lock:
+                with self.new_frame:
                     self.latest_frame = frame
                     self.latest_frame_time = time.monotonic()
+                    self.new_frame.notify_all()
             else:
                 time.sleep(0.005)
+        with self.new_frame:
+            self.new_frame.notify_all()  # đánh thức vòng lặp đang chờ để nó biết camera đã dừng
 
     def isOpened(self) -> bool:
-        return self.cap is not None and self.cap.isOpened()
+        # Luồng đọc đã chết (camera bị rút / lỗi driver) thì coi như đóng để được mở lại.
+        return self.running and self.cap is not None and self.cap.isOpened()
+
+    def wait_for_new_frame(
+        self,
+        last_frame_time: float,
+        timeout: float = 0.25,
+    ) -> Tuple[bool, Optional[Any], float]:
+        """Chờ tới khi có khung hình mới hơn last_frame_time (tối đa timeout giây).
+
+        Trả về (có_khung_mới, khung_hình, thời_điểm_khung). Vòng lặp hiển thị chỉ xử lý
+        mỗi khung hình đúng một lần và tự chạy theo tốc độ camera, không cần sleep.
+        """
+        with self.new_frame:
+            self.new_frame.wait_for(
+                lambda: self.latest_frame_time > last_frame_time or not self.running,
+                timeout=timeout,
+            )
+            if self.latest_frame is not None and self.latest_frame_time > last_frame_time:
+                return True, self.latest_frame.copy(), self.latest_frame_time
+        return False, None, last_frame_time
 
     def read(self) -> Tuple[bool, Optional[Any]]:
         with self.lock:
@@ -156,17 +188,22 @@ class ThreadedCameraReader:
         return False, None
 
     def release(self) -> None:
+        """Giải phóng camera; gọi nhiều lần vẫn an toàn."""
         self.running = False
-        if self.thread and self.thread.is_alive():
+        thread, self.thread = self.thread, None
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            # Đợi luồng đọc thoát khỏi cap.read() (1 khung hình ~33-100ms) trước khi release,
+            # tránh giải phóng thiết bị khi DirectShow còn đang đọc (có thể treo/crash, đèn cam không tắt).
+            thread.join(timeout=1.0)
+        cap, self.cap = self.cap, None
+        if cap is not None:
             try:
-                self.thread.join(timeout=0.3)
+                cap.release()
             except Exception:
                 pass
-        if self.cap is not None:
-            try:
-                self.cap.release()
-            except Exception:
-                pass
+        with self.new_frame:
+            self.latest_frame = None
+            self.new_frame.notify_all()
 
 
 def get_or_create_camera(
@@ -510,6 +547,35 @@ def release_camera(session_state: MutableMapping[Any, Any], prefix: str) -> None
             pass
     session_state[cap_key] = None
     session_state[f"{prefix}_camera_index_value"] = None
+
+
+def _is_streamlit_rerun(error: BaseException) -> bool:
+    try:
+        from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
+    except ImportError:  # phiên bản Streamlit khác
+        try:
+            from streamlit.runtime.scriptrunner.script_runner import RerunException
+        except ImportError:
+            return False
+    return isinstance(error, RerunException)
+
+
+@contextmanager
+def release_camera_when_stopped(
+    session_state: MutableMapping[Any, Any],
+    prefix: str,
+) -> Iterator[None]:
+    """Bọc vòng lặp camera: nếu script bị dừng (đóng tab, mất kết nối, lỗi) thì giải phóng camera.
+
+    Khi Streamlit chỉ chạy lại (bấm nút, đổi trang) thì giữ camera để lần chạy sau dùng tiếp,
+    trang mới sẽ tự giải phóng qua release_inactive_cameras().
+    """
+    try:
+        yield
+    except BaseException as error:
+        if not _is_streamlit_rerun(error):
+            release_camera(session_state, prefix)
+        raise
 
 
 def release_inactive_cameras(

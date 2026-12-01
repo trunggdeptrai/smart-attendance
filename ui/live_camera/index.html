@@ -149,7 +149,9 @@
         let activeCameraIndex = null;
         let activeRestartKey = null;
         let timer = null;
-        let frameId = 0;
+        // Bắt đầu từ thời gian hiện tại: khi iframe được tải lại (đổi trang rồi quay về),
+        // frame_id vẫn lớn hơn giá trị Python đã lưu -> khung hình không bị bỏ qua.
+        let frameId = Date.now();
         let lastCaptureRequestId = 0;
         let pendingCaptureRequestId = 0;
         let cameraGeneration = 0;
@@ -158,19 +160,55 @@
         let overlays = [];
         let presentedFrames = 0;
         let fpsWindowStarted = performance.now();
+        // Khóa (camera + restart_key) vừa mở lỗi: không tự thử lại liên tục ở mỗi lần render,
+        // chỉ thử lại khi người dùng bấm "Thử mở lại", đổi camera hoặc tắt/bật lại.
+        let failedOpenKey = null;
+        // Desktop: nhớ deviceId theo số thứ tự camera để lần bật sau chỉ gọi getUserMedia 1 lần.
+        const deviceIdByIndex = new Map();
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "");
+        if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+          navigator.mediaDevices.addEventListener("devicechange", () => deviceIdByIndex.clear());
+        }
 
-        function measureVideoFps(_now, metadata) {
-          presentedFrames += 1;
-          const elapsed = performance.now() - fpsWindowStarted;
-          if (elapsed >= 1000) {
-            fpsBadge.textContent =
-              `${Math.round(presentedFrames * 1000 / elapsed)} FPS`;
-            presentedFrames = 0;
-            fpsWindowStarted = performance.now();
-          }
-          if (video.srcObject) {
-            video.requestVideoFrameCallback(measureVideoFps);
-          }
+        function stopTracks(mediaStream) {
+          if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
+        }
+
+        function videoConstraints(selector) {
+          return {
+            audio: false,
+            video: Object.assign({
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              frameRate: { ideal: 30, max: 60 }
+            }, selector)
+          };
+        }
+
+        async function listCameras() {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          return devices.filter((device) => device.kind === "videoinput");
+        }
+
+        function startFpsMeter(generation) {
+          if (!video.requestVideoFrameCallback) return;
+          presentedFrames = 0;
+          fpsWindowStarted = performance.now();
+          const onFrame = () => {
+            // Mỗi lần bật camera tạo một vòng đo mới; vòng cũ tự dừng theo generation
+            // (trước đây vòng cũ vẫn chạy song song sau mỗi lần tắt/bật -> đếm FPS sai, tốn CPU).
+            if (generation !== cameraGeneration || !video.srcObject) return;
+            presentedFrames += 1;
+            const elapsed = performance.now() - fpsWindowStarted;
+            if (elapsed >= 1000) {
+              fpsBadge.textContent =
+                `${Math.round(presentedFrames * 1000 / elapsed)} FPS`;
+              presentedFrames = 0;
+              fpsWindowStarted = performance.now();
+            }
+            video.requestVideoFrameCallback(onFrame);
+          };
+          video.requestVideoFrameCallback(onFrame);
         }
 
         function sendValue(value) {
@@ -199,15 +237,17 @@
             timer = null;
           }
           if (stream !== null) {
-            stream.getTracks().forEach((track) => track.stop());
+            stopTracks(stream);
             stream = null;
           }
+          video.pause();
           video.srcObject = null;
           activeCameraIndex = null;
           activeRestartKey = null;
           pendingCaptureRequestId = 0;
           overlays = [];
           overlay.clearRect(0, 0, canvas.width, canvas.height);
+          fpsBadge.textContent = "-- FPS";
           startButton.hidden = true;
           statusBar.hidden = true;
         }
@@ -260,102 +300,124 @@
         async function openCamera(cameraIndex, restartKey) {
           stopCamera();
           const generation = cameraGeneration;
+          const isStale = () => generation !== cameraGeneration;
           activeRestartKey = restartKey;
           setMessage("Đang kết nối camera...", true);
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             throw new Error("Trình duyệt không hỗ trợ truy cập camera.");
           }
 
+          const index = Math.max(0, Number(cameraIndex) || 0);
           let selectedStream = null;
           try {
-            const constraints = {
-              audio: false,
-              video: {
-                facingMode: { ideal: "user" },
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-                frameRate: { ideal: 30, max: 60 }
-              }
-            };
-            selectedStream = await navigator.mediaDevices.getUserMedia(constraints);
-            if (generation !== cameraGeneration) {
-              selectedStream.getTracks().forEach((track) => track.stop());
-              return;
-            }
-
-            const devices = await navigator.mediaDevices.enumerateDevices();
-            if (generation !== cameraGeneration) {
-              selectedStream.getTracks().forEach((track) => track.stop());
-              return;
-            }
-            const cameras = devices.filter((device) => device.kind === "videoinput");
-            const selectedDevice = cameras[Math.max(0, Number(cameraIndex) || 0)];
-            if (!selectedDevice) {
-              throw new Error("Không tìm thấy camera đã chọn trên trình duyệt.");
-            }
-
-            const initialTrack = selectedStream.getVideoTracks()[0];
-            const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "");
             if (isMobile) {
               // Điện thoại: thứ tự thiết bị khác nhau giữa các máy -> Camera 1 = trước, Camera 2 = sau.
-              const wantedFacing = Number(cameraIndex) === 1 ? "environment" : "user";
-              const currentFacing = initialTrack && initialTrack.getSettings().facingMode;
-              if (currentFacing !== wantedFacing) {
-                selectedStream.getTracks().forEach((track) => track.stop());
-                selectedStream = await navigator.mediaDevices.getUserMedia({
-                  audio: false,
-                  video: {
-                    facingMode: { ideal: wantedFacing },
-                    width: { ideal: 1280 },
-                    height: { ideal: 720 },
-                    frameRate: { ideal: 30, max: 60 }
-                  }
-                });
+              // Mở thẳng đúng hướng camera: chỉ 1 lần getUserMedia.
+              const wantedFacing = index === 1 ? "environment" : "user";
+              selectedStream = await navigator.mediaDevices.getUserMedia(
+                videoConstraints({ facingMode: { ideal: wantedFacing } })
+              );
+            } else {
+              // Desktop: nếu đã biết deviceId (đã cấp quyền / đã mở trước đó) thì mở thẳng.
+              let deviceId = deviceIdByIndex.get(index);
+              if (!deviceId) {
+                const cameras = await listCameras();
+                if (isStale()) return;
+                deviceId = (cameras[index] && cameras[index].deviceId) || null;
               }
-            } else if (initialTrack && initialTrack.getSettings().deviceId !== selectedDevice.deviceId) {
-              selectedStream.getTracks().forEach((track) => track.stop());
-              selectedStream = await navigator.mediaDevices.getUserMedia({
-                audio: false,
-                video: {
-                  deviceId: { exact: selectedDevice.deviceId },
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
-                  frameRate: { ideal: 30, max: 60 }
+              if (deviceId) {
+                try {
+                  selectedStream = await navigator.mediaDevices.getUserMedia(
+                    videoConstraints({ deviceId: { exact: deviceId } })
+                  );
+                } catch (error) {
+                  // Camera đã bị rút / đổi thứ tự -> thử lại theo cách dò thiết bị bên dưới.
+                  if (error.name !== "OverconstrainedError" && error.name !== "NotFoundError") throw error;
+                  deviceIdByIndex.delete(index);
                 }
-              });
+              }
+              if (!selectedStream) {
+                // Chưa có quyền: deviceId bị ẩn -> xin quyền trước rồi mới chọn đúng camera.
+                selectedStream = await navigator.mediaDevices.getUserMedia(
+                  videoConstraints({ facingMode: { ideal: "user" } })
+                );
+                if (isStale()) {
+                  stopTracks(selectedStream);
+                  return;
+                }
+                const cameras = await listCameras();
+                if (isStale()) {
+                  stopTracks(selectedStream);
+                  return;
+                }
+                const selectedDevice = cameras[index];
+                if (!selectedDevice) {
+                  throw new Error("Không tìm thấy camera đã chọn trên trình duyệt.");
+                }
+                const initialTrack = selectedStream.getVideoTracks()[0];
+                if (initialTrack && initialTrack.getSettings().deviceId !== selectedDevice.deviceId) {
+                  stopTracks(selectedStream);
+                  selectedStream = null;
+                  selectedStream = await navigator.mediaDevices.getUserMedia(
+                    videoConstraints({ deviceId: { exact: selectedDevice.deviceId } })
+                  );
+                }
+              }
+              const openedTrack = selectedStream.getVideoTracks()[0];
+              const openedId = openedTrack && openedTrack.getSettings().deviceId;
+              if (openedId) deviceIdByIndex.set(index, openedId);
             }
-            if (generation !== cameraGeneration) {
-              selectedStream.getTracks().forEach((track) => track.stop());
+            if (isStale()) {
+              stopTracks(selectedStream);
               return;
             }
 
             stream = selectedStream;
             selectedStream = null;
             activeCameraIndex = cameraIndex;
+            const openedStream = stream;
+            // Camera bị rút ra / bị hệ điều hành thu hồi: dọn sạch và báo lỗi thay vì đứng hình.
+            openedStream.getVideoTracks().forEach((track) => {
+              track.addEventListener("ended", () => {
+                if (stream !== openedStream) return;
+                const failedKey = `${activeCameraIndex}|${activeRestartKey}`;
+                stopCamera();
+                failedOpenKey = failedKey;
+                const text = "Camera bị ngắt kết nối. Kiểm tra camera rồi bấm “Thử mở lại camera”.";
+                setMessage(text, true);
+                sendStatus(text);
+              });
+            });
             video.srcObject = stream;
             const playing = await playVideo();
+            if (isStale()) return;  // đã bị tắt trong lúc chờ play(): stopCamera đã dọn stream
             applyFrameRatio();
-            presentedFrames = 0;
-            fpsWindowStarted = performance.now();
-            if (video.requestVideoFrameCallback) {
-              video.requestVideoFrameCallback(measureVideoFps);
-            }
+            startFpsMeter(generation);
             setMessage("", false);
             timer = window.setInterval(sendFrame, frameIntervalMs);
+            requestDraw();
             if (playing) {
               sendStatus("Camera đang hoạt động.");
             } else {
               sendStatus("Camera đã sẵn sàng – chạm “Chạm để bắt đầu camera” trong khung hình.");
             }
           } catch (error) {
-            if (selectedStream) {
-              selectedStream.getTracks().forEach((track) => track.stop());
-            }
+            stopTracks(selectedStream);
             throw error;
           }
         }
 
+        // Chỉ vẽ lại khung khuôn mặt khi có thay đổi (dữ liệu mới / đổi kích thước),
+        // thay vì vòng requestAnimationFrame chạy 60 lần/giây kể cả khi camera tắt.
+        let drawScheduled = false;
+        function requestDraw() {
+          if (drawScheduled) return;
+          drawScheduled = true;
+          window.requestAnimationFrame(drawOverlay);
+        }
+
         function drawOverlay() {
+          drawScheduled = false;
           const bounds = canvas.getBoundingClientRect();
           const dpr = window.devicePixelRatio || 1;
           const width = Math.max(1, Math.round(bounds.width * dpr));
@@ -390,7 +452,6 @@
               overlay.fillText(label, x + 6 * dpr, labelY + fontSize);
             }
           });
-          window.requestAnimationFrame(drawOverlay);
         }
 
         function drawCroppedFrame(target, context, maxWidth, quality) {
@@ -524,36 +585,42 @@
           if (lastBeepId !== null && beepId > lastBeepId && args.sound) beep();
           lastBeepId = beepId;
           updateStatus();
+          requestDraw();
           const active = Boolean(args.active);
           if (!active) {
-            stopCamera();
+            // Tắt camera: giải phóng thiết bị ngay (kể cả khi đang mở dở) và cho phép bật lại.
+            failedOpenKey = null;
+            if (stream || openingCamera || timer !== null) stopCamera();
             setMessage("Bật camera để xem hình ảnh trực tiếp.", true);
             return;
           }
 
+          const wantedKey = `${args.camera_index}|${args.restart_key}`;
           if (!stream || activeCameraIndex !== args.camera_index ||
               activeRestartKey !== args.restart_key) {
+            // Đang mở dở: lượt mở hiện tại sẽ tự kiểm tra lại args khi xong.
             if (openingCamera) return;
+            // Vừa lỗi với đúng cấu hình này: chờ người dùng thử lại, tránh vòng lặp lỗi.
+            if (failedOpenKey === wantedKey) return;
             openingCamera = true;
-            const requestedCameraIndex = args.camera_index;
-            const requestedRestartKey = args.restart_key;
-            let openFailed = false;
+            failedOpenKey = null;
             try {
-              await openCamera(requestedCameraIndex, requestedRestartKey);
+              await openCamera(args.camera_index, args.restart_key);
             } catch (error) {
-              openFailed = true;
               stopCamera();
+              failedOpenKey = wantedKey;
               const text = cameraErrorText(error);
               setMessage(text, true);
               sendStatus(text);
             } finally {
               openingCamera = false;
             }
-            if (args.active && !openFailed &&
-                (!stream ||
-                 args.camera_index !== requestedCameraIndex ||
-                 args.restart_key !== requestedRestartKey)) {
+            // Trong lúc mở, args có thể đã đổi (tắt, đổi camera, thử lại): áp dụng args mới nhất.
+            const latestKey = `${args.camera_index}|${args.restart_key}`;
+            if (args.active &&
+                (latestKey !== wantedKey || (!stream && failedOpenKey !== latestKey))) {
               void applyArgs(args);
+              return;
             }
             if (!stream) return;
           }
@@ -583,6 +650,7 @@
         window.addEventListener("beforeunload", stopCamera);
         window.addEventListener("resize", () => {
           canvas.width = 0;
+          requestDraw();
         });
         window.parent.postMessage({
           isStreamlitMessage: true,
@@ -594,7 +662,6 @@
           type: "streamlit:setFrameHeight",
           height: 300
         }, "*");
-        window.requestAnimationFrame(drawOverlay);
       })();
     </script>
   </body>
