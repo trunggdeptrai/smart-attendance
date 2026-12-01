@@ -40,7 +40,10 @@ class AppGateTests(unittest.TestCase):
     def _app(self):
         from streamlit.testing.v1 import AppTest
 
-        return AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+        at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+        # không đọc secrets.toml thật của máy (có thể đã đặt mật khẩu khác)
+        at.secrets["auth"] = {"username": "admin", "password_hash": os.environ["SMART_ATTENDANCE_ADMIN_PASSWORD_HASH"]}
+        return at
 
     def test_app_shows_only_login_form_before_login(self):
         at = self._app().run()

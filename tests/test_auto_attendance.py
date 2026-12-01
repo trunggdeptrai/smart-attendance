@@ -176,6 +176,31 @@ class AutoAttendanceTests(unittest.TestCase):
         self.assertEqual(scan.tracker.count, 0)
         self.assertIsNone(scan.handle_prediction(match(self.d), 1, now=1202))  # phải đếm lại từ đầu
 
+    # 12b. Hai học sinh cùng khung hình: mỗi em được ghi sau 2 lượt liên tiếp
+    def test_12b_two_students_same_frame(self):
+        stamp = datetime.now().strftime("%H%M%S%f")
+        g = create_student("Học sinh G", self.class_id, student_code=f"HSG{stamp}")
+        h = create_student("Học sinh H", self.class_id, student_code=f"HSH{stamp}")
+        scan = self.scan(aa.MODE_IN)
+        self.assertEqual(scan.handle_predictions([match(g), match(h), UNKNOWN], now=1250), [])
+        results = scan.handle_predictions([match(h), match(g)], now=1250.4)
+        self.assertEqual(sorted(r["student_code"] for r in results), sorted([g, h]))
+        self.assertTrue(all(r["outcome"] == aa.RECORDED for r in results))
+        self.assertEqual(scan.handle_predictions([match(g), match(h)], now=1251), [])  # đang chờ lặp lại
+
+    # 12c. Một mã ở 2 khuôn mặt cùng lượt (mơ hồ) hoặc lượt bị ngắt quãng -> không ghi
+    def test_12c_duplicate_or_interrupted(self):
+        stamp = datetime.now().strftime("%H%M%S%f")
+        k = create_student("Học sinh K", self.class_id, student_code=f"HSK{stamp}")
+        scan = self.scan(aa.MODE_IN)
+        for i in range(3):
+            self.assertEqual(scan.handle_predictions([match(k), match(k)], now=1300 + i), [])
+        scan.handle_predictions([match(k)], now=1310)
+        scan.handle_predictions([UNKNOWN], now=1311)  # vắng một lượt -> đếm lại
+        self.assertEqual(scan.handle_predictions([match(k)], now=1312), [])
+        self.assertEqual(scan.handle_predictions([match(k)], now=1320.5), [])  # quá cửa sổ 8 giây
+        self.assertEqual(len(scan.handle_predictions([match(k)], now=1321)), 1)
+
     # 13. Khởi động lại ứng dụng: dữ liệu cũ còn nguyên (đọc bằng kết nối mới)
     def test_13_data_persists(self):
         rows = db_rows(self.a)

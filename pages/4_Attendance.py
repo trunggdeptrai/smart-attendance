@@ -17,11 +17,12 @@ from core.auto_attendance import (
     AutoAttendanceSession,
     default_session_name,
 )
-from core.camera_stream import clear_prediction_cache, get_or_update_prediction
+from core.camera_stream import clear_prediction_cache
 from core.face_detect import detect_faces
 from core.face_recognizer import predict_face
 from core.live_camera import decode_camera_image, live_camera
-from core.research_log import log_teacher_decision, logged_predictor
+from core.multi_face import MultiFaceRecognizer, match_box
+from core.research_log import log_recognition_event, log_teacher_decision
 from core.save_face import crop_and_resize_face
 from core.timeutil import today_vn
 from db.attendance_repo import get_student_attendance_dataframe
@@ -49,12 +50,13 @@ today = today_vn()
 
 def _new_scan_session(mode):
     clear_prediction_cache(ss, PREFIX)
+    ss["auto_recognizer"] = MultiFaceRecognizer(predict_face)
     ss["auto_mode"] = mode
     ss["auto_scan"] = AutoAttendanceSession(mode, ss.get("auto_session", default_session_name()))
     ss["auto_restart_key"] = ss.get("auto_restart_key", 0) + 1
     ss["auto_last_frame_id"] = 0
     ss["auto_faces"] = []
-    ss["auto_prediction"] = None
+    ss["auto_results"] = []
     ss.pop("auto_camera_error", None)
 
 
@@ -66,9 +68,10 @@ def _select_mode(mode):
 
 def _stop():
     clear_prediction_cache(ss, PREFIX)
+    ss.pop("auto_recognizer", None)
     ss["auto_mode"] = None
     ss["auto_faces"] = []
-    ss["auto_prediction"] = None
+    ss["auto_results"] = []
     ss.pop("auto_camera_error", None)
 
 
@@ -165,28 +168,25 @@ def render_camera():
     mode = ss.get("auto_mode")
     scan = ss.get("auto_scan")
     faces = ss.get("auto_faces", [])
-    prediction = ss.get("auto_prediction")
+    results = ss.get("auto_results", [])
     overlays = []
-    if len(faces) == 1:
-        label, color = None, "#f4b400"
+    for x, y, w, h in faces:
+        prediction = match_box((x, y, w, h), results)
+        label, color = "Đang nhận diện…", "#f4b400"
         if prediction and prediction.get("is_match"):
             row = student_by_code.get(prediction.get("display_code"))
             if row is not None:
                 label, color = f"{row.student_code} · {row.full_name} · {row.class_name}", "#00d084"
         elif prediction is not None:
             label, color = "Không xác định được danh tính", "#ffae42"
-        x, y, w, h = faces[0]
         overlays.append({"x": x, "y": y, "width": w, "height": h, "label": label, "color": color})
-    elif len(faces) > 1:
-        overlays = [{"x": x, "y": y, "width": w, "height": h, "label": "Nhiều khuôn mặt", "color": "#ffae42"}
-                    for x, y, w, h in faces]
 
     result = live_camera(
         active=bool(mode),
         camera_index=camera_index,
         overlays=overlays,
         restart_key=ss.get("auto_restart_key", 0),
-        face_hint="Đã thấy 1 khuôn mặt – đang nhận diện…",
+        face_hint="Đã thấy khuôn mặt – đang nhận diện…",
         beep_id=ss.get("auto_beep_id", 0),
         sound=sound_on,
         key="auto_live_camera",
@@ -208,24 +208,28 @@ def render_camera():
                 faces, _ = detect_faces(frame, processing_width=480, return_gray=False)
                 ss["auto_faces"] = faces
                 ss.pop("auto_camera_error", None)
-                prediction, is_new = get_or_update_prediction(
-                    ss, PREFIX, frame, faces, crop_and_resize_face,
-                    logged_predictor(predict_face, "attendance_auto"), camera_index=camera_index,
-                )
-                ss["auto_prediction"] = prediction
+                recognizer = ss.get("auto_recognizer")
+                if recognizer is None:
+                    recognizer = ss["auto_recognizer"] = MultiFaceRecognizer(predict_face)
+                results, is_new = recognizer.update(frame, faces, crop_and_resize_face, camera_index=camera_index)
+                ss["auto_results"] = results
                 ss.pop("auto_model_error", None)
-                if is_new and scan is not None:
-                    outcome = scan.handle_prediction(prediction, len(faces))
-                    if outcome is not None:
+                if is_new:
+                    predictions = [prediction for _, prediction in results]
+                    for prediction in predictions:
+                        log_recognition_event(prediction, "attendance_auto", camera_index)
+                    if any(p.get("error_type") == "FileNotFoundError" for p in predictions):
+                        raise FileNotFoundError
+                    for outcome in (scan.handle_predictions(predictions) if scan is not None else []):
                         if outcome["outcome"] == RECORDED:
                             ss["auto_beep_id"] = ss.get("auto_beep_id", 0) + 1
                             log_teacher_decision(
                                 "attendance_auto", "auto", attendance_type=mode, method="face",
                                 predicted_code=outcome["student_code"], final_code=outcome["student_code"],
-                                distance=(prediction or {}).get("confidence"),
+                                distance=outcome.get("confidence"),
                             )
-                            st.toast(f"{outcome['title']}: {outcome['student_code']} · {outcome['full_name']}",
-                                     icon="✅")
+                        st.toast(f"{outcome['title']}: {outcome['student_code']} · {outcome['full_name']}",
+                                 icon="✅" if outcome["outcome"] == RECORDED else "ℹ️")
             except FileNotFoundError:
                 ss["auto_model_error"] = "Chưa có mô hình nhận diện. Hãy đăng ký khuôn mặt và huấn luyện mô hình."
             except (ValueError, cv2.error) as error:
@@ -240,15 +244,13 @@ def render_camera():
         st.error(ss["auto_model_error"])
 
     faces = ss.get("auto_faces", [])
-    prediction = ss.get("auto_prediction")
+    results = ss.get("auto_results", [])
     if not faces:
         st.caption("Đang quét khuôn mặt…")
-    elif len(faces) > 1:
-        st.warning("Phát hiện nhiều khuôn mặt – chỉ để một học sinh trước camera.")
-    elif prediction is not None and not prediction.get("is_match"):
-        st.warning("**KHÔNG NHẬN DIỆN ĐƯỢC** – khuôn mặt chưa khớp hồ sơ học sinh; hệ thống tiếp tục quét.")
-    elif prediction is None:
-        st.caption("Đang nhận diện…")
+    elif not results:
+        st.caption(f"Đang nhận diện {len(faces)} khuôn mặt…")
+    elif any(not p.get("is_match") for _, p in results):
+        st.warning("**CÓ KHUÔN MẶT CHƯA NHẬN DIỆN ĐƯỢC** – chưa khớp hồ sơ học sinh; hệ thống tiếp tục quét.")
 
     if scan is not None and scan.last_result:
         st.markdown("##### Kết quả gần nhất")

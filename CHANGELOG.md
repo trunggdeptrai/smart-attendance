@@ -5,6 +5,9 @@ Ghi nhận các thay đổi của Smart Attendance theo từng phiên bản. Ch�
 ## Chưa phát hành (nhánh ui/giao-dien-moi)
 
 ### Cải tiến
+- **Điểm danh tự động nhận nhiều học sinh cùng lúc** (tối đa 4 khuôn mặt trong khung hình), mỗi khuôn mặt có nhãn riêng. Mỗi học sinh vẫn cần được nhận ra ở 2 lượt liên tiếp trong 8 giây; một mã xuất hiện ở 2 khuôn mặt trong cùng lượt bị bỏ qua.
+- Dò khuôn mặt bằng YuNet (OpenCV Zoo, giấy phép MIT, tệp `assets/face_detection_yunet_2023mar.onnx`): nhận được mặt hơi nghiêng trái/phải; tự quay về Haar Cascade nếu thiếu tệp. Mô hình nhận diện dlib 128D giữ nguyên, không cần huấn luyện lại.
+- Nhận diện các khuôn mặt chạy song song ở tiến trình riêng, nạp sẵn khi khởi động: camera không bị khựng khi đang nhận diện; mỗi lượt khoảng 0,4 giây cho 2 khuôn mặt (trước đây phải chờ thêm khoảng 3 giây giữa hai lần xác nhận).
 - Giao diện mới: thanh bên màu xanh đậm có logo, thẻ số liệu và khung bo tròn đồng bộ, thẻ chuyển (tab) dạng viên, trang đăng nhập dạng thẻ; chỉ dùng phông hệ thống nên chạy được khi không có Internet.
 - Nạp sẵn thư viện và mô hình nhận diện ở chế độ nền sau khi đăng nhập: lần đầu mở trang Điểm danh tự động giảm từ khoảng 1,4 giây xuống khoảng 0,1 giây (đo trên dữ liệu mẫu).
 - Camera trực tiếp: chỉ xử lý mỗi khung hình một lần, giải phóng camera khi đóng tab hoặc khi mở lỗi.

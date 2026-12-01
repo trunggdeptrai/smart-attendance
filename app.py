@@ -50,6 +50,8 @@ def _warm_up_in_background():
             face_recognizer.load_model()
         except FileNotFoundError:  # chưa huấn luyện mô hình
             pass
+        from core.multi_face import warm_up_workers
+        warm_up_workers()  # tiến trình nhận diện song song cho Điểm danh tự động
 
     threading.Thread(target=work, daemon=True, name="warm-up").start()
     return True

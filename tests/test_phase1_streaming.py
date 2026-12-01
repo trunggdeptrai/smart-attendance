@@ -229,7 +229,8 @@ def test_face_detection_scaled_coordinates():
             return np.array([[75, 45, 90, 90]])
 
     cascade = MockCascade()
-    with patch("core.face_detect.face_cascade", cascade):
+    # Nhánh dự phòng Haar (khi thiếu tệp YuNet)
+    with patch("core.face_detect.face_cascade", cascade), patch("core.face_detect._yunet", lambda: None):
         faces, gray = detect_faces(
             frame,
             processing_width=480,

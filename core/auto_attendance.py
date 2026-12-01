@@ -189,6 +189,7 @@ class AutoAttendanceSession:
     log: list = field(default_factory=list)
     last_result: Optional[dict] = None
     recorded_count: int = 0
+    streaks: dict = field(default_factory=dict)  # mã -> (số lượt liên tiếp, thời điểm đầu)
 
     def __post_init__(self):
         if self.tracker is None:
@@ -207,13 +208,45 @@ class AutoAttendanceSession:
         confirmed = self.tracker.update(code, now)
         if not confirmed:
             return None
-        if now < self.cooldown_until.get(confirmed, 0):
+        return self._record(confirmed, prediction, now, moment)
+
+    def _record(self, code, prediction, now, moment):
+        if now < self.cooldown_until.get(code, 0):
             return None
-        self.cooldown_until[confirmed] = now + self.cooldown_seconds
-        result = auto_record(confirmed, self.mode, self.session_name,
+        self.cooldown_until[code] = now + self.cooldown_seconds
+        result = auto_record(code, self.mode, self.session_name,
                              distance=prediction.get("confidence"), moment=moment)
+        result["confidence"] = prediction.get("confidence")
         self.last_result = result
         if result["outcome"] == RECORDED:
             self.recorded_count += 1
             self.log.insert(0, result)
         return result
+
+    def handle_predictions(self, predictions, now: Optional[float] = None, moment=None) -> list:
+        """Xử lý MỘT lượt nhận diện nhiều khuôn mặt cùng khung hình.
+
+        Mỗi học sinh cần xuất hiện ở ``required`` lượt liên tiếp (trong cửa sổ thời gian)
+        mới được ghi. Một mã xuất hiện ở 2 khuôn mặt trong cùng lượt bị bỏ qua (mơ hồ).
+        Trả về danh sách kết quả ghi.
+        """
+        now = time.time() if now is None else now
+        codes = [p.get("display_code") for p in predictions
+                 if p and p.get("is_match") and p.get("display_code") not in (None, "", "Unknown")]
+        unique = {code for code in codes if codes.count(code) == 1}
+        by_code = {p.get("display_code"): p for p in predictions if p}
+        streaks = {}
+        for code in unique:
+            count, first = self.streaks.get(code, (0, now))
+            if now - first > CONSENSUS_WINDOW_SECONDS:
+                count, first = 0, now
+            streaks[code] = (count + 1, first)
+        self.streaks = streaks  # mã vắng mặt ở lượt này bị đếm lại từ đầu
+        results = []
+        for code, (count, _) in sorted(streaks.items()):
+            if count >= self.required:
+                self.streaks.pop(code)
+                result = self._record(code, by_code[code], now, moment)
+                if result is not None:
+                    results.append(result)
+        return results
