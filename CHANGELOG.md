@@ -13,6 +13,7 @@ Ghi nhận các thay đổi của Smart Attendance theo từng phiên bản. Ch�
 - Camera trực tiếp: chỉ xử lý mỗi khung hình một lần, giải phóng camera khi đóng tab hoặc khi mở lỗi.
 
 ### Sửa lỗi
+- Lại không nhập được mật khẩu khi cài bằng `setup_windows.bat` hoặc khi chạy `scripts/set_password.py` (lỗi L05 tái diễn: lần sửa trước chỉ đổi bộ cài trong `setup/`, hai đường này vẫn dùng `getpass` của Python). Nay `set_password.py` hỏi mật khẩu bằng PowerShell (hiện dấu `*`), cho gõ lại tối đa 5 lần; mọi đường đặt mật khẩu dùng chung cách này. Đã thử bằng phím gõ thật vào cửa sổ cài đặt và kiểm thử `tests/test_set_password.py`.
 - Thẻ thống kê ở Lịch sử điểm danh và Báo cáo chuyên cần đếm học sinh duy nhất thay vì số dòng (sĩ số không còn bị nhân theo số buổi).
 
 ## Phiên bản 1.2.0 – 07/11/2026

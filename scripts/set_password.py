@@ -14,6 +14,7 @@ import argparse
 import getpass
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,6 +27,25 @@ SECRETS = ROOT / ".streamlit" / "secrets.toml"
 
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.@-]{1,64}$")
+
+# Lệnh PowerShell hỏi mật khẩu (hiện dấu *) và in mật khẩu ra stdout để Python đọc qua ống dẫn.
+_PS_ASK = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+           "$s = Read-Host '{prompt}' -AsSecureString; "
+           "[Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))")
+
+
+def ask_password(prompt):
+    """Hỏi mật khẩu. Trên Windows dùng Read-Host của PowerShell: getpass của Python
+    (msvcrt.getwch) không nhận phím trên một số máy/cửa sổ, nhất là khi chạy từ tệp .bat (lỗi L05)."""
+    if os.name == "nt":
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", _PS_ASK.format(prompt=prompt)],
+                               stdout=subprocess.PIPE, encoding="utf-8", timeout=600)
+            if r.returncode == 0:
+                return r.stdout.rstrip("\r\n")
+        except (OSError, subprocess.SubprocessError):
+            pass  # không có PowerShell → dùng getpass bên dưới
+    return getpass.getpass(prompt + ": ")
 
 
 def main():
@@ -47,11 +67,17 @@ def main():
         if len(password) < 4:
             sys.exit("Mật khẩu quá ngắn (cần ít nhất 4 ký tự).")
     else:
-        password = getpass.getpass("Mật khẩu mới: ")
-        if len(password) < 4:
-            sys.exit("Mật khẩu quá ngắn.")
-        if getpass.getpass("Nhập lại mật khẩu: ") != password:
-            sys.exit("Hai lần nhập không khớp.")
+        print("Gõ mật khẩu (mỗi phím hiện dấu *), Enter để xong. Nên TẮT bộ gõ tiếng Việt (Unikey/EVKey) khi gõ.")
+        for _ in range(5):
+            password = ask_password("Mat khau moi (it nhat 4 ky tu)")
+            if len(password) < 4:
+                print(f"Mật khẩu quá ngắn (mới gõ {len(password)} ký tự). Thử lại.")
+            elif ask_password("Nhap lai mat khau") != password:
+                print("Hai lần nhập không khớp. Thử lại.")
+            else:
+                break
+        else:
+            sys.exit("Chưa đặt được mật khẩu.")
     block = f'[auth]\nusername = "{username}"\npassword_hash = "{hash_password(password)}"\n'
 
     SECRETS.parent.mkdir(exist_ok=True)
