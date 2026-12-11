@@ -19,7 +19,11 @@ CÀI ĐẶT SMART ATTENDANCE – 1 LẦN BẤM (Windows 10/11 64-bit)
    - Tạo lối tắt "Smart Attendance" trên Desktop
    - Tự mở ứng dụng trong trình duyệt (http://localhost:8501)
 
-5. Lần sau: bấm đúp lối tắt "Smart Attendance" trên Desktop.
+5. Lần sau: bấm đúp lối tắt "Smart Attendance" trên Desktop (bộ cài tự tạo,
+   kể cả khi cài bằng setup_windows.bat rồi chạy run.bat).
+   - Ứng dụng đang chạy: lối tắt mở thẳng trang http://localhost:8501.
+   - Ứng dụng chưa chạy: lối tắt tự bật ứng dụng (cửa sổ đen thu nhỏ dưới thanh
+     tác vụ) rồi mở trang.
    Giữ cửa sổ màu đen mở trong lúc dùng; đóng cửa sổ đó là tắt ứng dụng.
 
 Nếu lỗi: bộ cài hiện dòng "LOI: ..." màu đỏ và cách xử lý. Thường gặp:

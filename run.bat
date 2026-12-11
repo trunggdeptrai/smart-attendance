@@ -15,5 +15,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
+rem Loi tat Desktop mo thang trang ung dung cho lan sau (loi o buoc nay khong chan ung dung)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup\tao_loi_tat.ps1" -Root "%~dp0." 2>nul
+
 ".venv\Scripts\python.exe" -m streamlit run "%~dp0app.py"
 if errorlevel 1 exit /b 1

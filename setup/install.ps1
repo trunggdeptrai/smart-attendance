@@ -188,17 +188,9 @@ if (-not (Test-Path $cred)) {
 Buoc "Tao loi tat tren Desktop va mo ung dung"
 $runBat = Join-Path $Root "run.bat"
 if ($NoShortcut) { Write-Host "(Kiem thu: bo qua tao loi tat)" } else { try {
-    $desktop = [Environment]::GetFolderPath("Desktop")
-    $shell = New-Object -ComObject WScript.Shell
-    $lnk = $shell.CreateShortcut((Join-Path $desktop "Smart Attendance.lnk"))
-    $lnk.TargetPath = $runBat
-    $lnk.WorkingDirectory = $Root
-    $lnk.IconLocation = "$env:SystemRoot\System32\shell32.dll,138"
-    $lnk.Description = "Mo ung dung diem danh Smart Attendance"
-    $lnk.Save()
-    Write-Host "Da tao loi tat 'Smart Attendance' tren Desktop."
+    & (Join-Path $SetupDir "tao_loi_tat.ps1") -Root $Root
 } catch {
-    Write-Host "Khong tao duoc loi tat (khong anh huong). Lan sau mo bang run.bat trong thu muc du an." -ForegroundColor Yellow
+    Write-Host "Khong tao duoc loi tat (khong anh huong). Lan sau mo bang mo_ung_dung.bat trong thu muc du an." -ForegroundColor Yellow
 } }
 
 Write-Host ""
