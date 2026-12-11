@@ -36,6 +36,8 @@ def test_cached_encoding_matrix():
             )
         with label_map_path.open("w", encoding="utf-8") as file:
             json.dump({"0": "HS001"}, file)
+        with metadata_path.open("w", encoding="utf-8") as file:
+            json.dump({"encoder": face_recognizer.ENCODER_NAME}, file)
 
         with patch.object(face_recognizer, "ENCODINGS_PATH", encodings_path):
             with patch.object(face_recognizer, "LABEL_MAP_PATH", label_map_path):

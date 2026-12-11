@@ -72,7 +72,7 @@ Camera hoạt động trên trình duyệt máy tính và điện thoại (Safar
 | Ngôn ngữ | Python 3.11 (64-bit) |
 | Giao diện web | Streamlit 1.55 (ứng dụng đa trang) và component camera HTML/JavaScript |
 | Phát hiện khuôn mặt | OpenCV 4.13 – bộ phân loại Haar Cascade |
-| Trích xuất đặc trưng | dlib 20.0.1 (bản dựng sẵn `dlib-bin`) và thư viện `face_recognition` – vector đặc trưng 128 chiều |
+| Trích xuất đặc trưng | SFace (OpenCV Zoo, tệp `assets/face_recognition_sface_2021dec.onnx`) – vector đặc trưng 128 chiều, căn mặt theo mốc YuNet (từ 11/12/2026; trước đó dùng dlib) |
 | Phân loại | K-NN có trọng số khoảng cách (K = 3), ngưỡng riêng cho từng học sinh, kiểm tra khoảng cách biên, đa số phiếu |
 | Lưu trữ | SQLite, SQLAlchemy 2 |
 | Báo cáo, biểu đồ | pandas, openpyxl, Plotly |
@@ -136,9 +136,9 @@ Các tệp sinh ra khi sử dụng (`attendance.db`, `data/faces/<mã>/`, `model
 1. **Thu nhận ảnh:** khung hình từ camera trình duyệt, tự cắt theo tỷ lệ thực của camera (hỗ trợ ảnh dọc trên điện thoại).
 2. **Phát hiện khuôn mặt:** Haar Cascade xác định vị trí khuôn mặt trong khung hình.
 3. **Chuẩn hóa:** cắt vùng mặt kích thước 200×200, loại ảnh quá tối hoặc thiếu tương phản.
-4. **Trích xuất đặc trưng:** mạng ResNet của dlib tạo vector 128 chiều.
+4. **Trích xuất đặc trưng:** mạng SFace tạo vector 128 chiều sau khi căn mặt theo mốc mắt–mũi–miệng.
 5. **Phân loại:** so sánh với vector của học sinh đã đăng ký bằng K-NN có trọng số. Kết quả chỉ được chấp nhận khi đồng thời thỏa mãn ba điều kiện:
-   - khoảng cách nhỏ hơn ngưỡng riêng của học sinh đó (giới hạn 0,44–0,48);
+   - khoảng cách nhỏ hơn ngưỡng riêng của học sinh đó (khoảng cách Euclid giữa vector độ dài 1, giới hạn 1,00–1,05);
    - học sinh gần thứ hai cách xa ít nhất 0,04;
    - đạt đa số phiếu K-NN.
 6. **Kết luận:** thỏa mãn → trả về mã học sinh; không thỏa mãn → "Không nhận diện được", không tạo bản ghi.
@@ -288,6 +288,6 @@ Phạm Hoàng Trung – giáo viên Tin học, Trường THPT Tiên Lữ, tỉnh
 
 Tài liệu tham khảo: Viola & Jones (2001), *Rapid object detection using a boosted cascade of simple features*, CVPR; King (2009), *Dlib-ml: A Machine Learning Toolkit*, JMLR 10.
 
-Thư viện bên thứ ba: `face_recognition` (MIT, xem `face_recognition/README_VENDORED.md`), OpenCV (Apache 2.0), Streamlit (Apache 2.0), dlib (Boost Software License), SQLAlchemy (MIT).
+Thư viện bên thứ ba: `face_recognition` (MIT, xem `face_recognition/README_VENDORED.md`), OpenCV và mô hình YuNet, SFace từ OpenCV Zoo (Apache 2.0 / MIT), Streamlit (Apache 2.0), dlib (Boost Software License), SQLAlchemy (MIT).
 
 © 2026 Phạm Hoàng Trung. Kho mã chưa áp dụng giấy phép mã nguồn mở; việc sử dụng lại cần liên hệ tác giả.

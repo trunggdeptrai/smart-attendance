@@ -38,6 +38,16 @@ def _gallery():
 
 
 class ClassifyTests(unittest.TestCase):
+    def test_consistency_mask_drops_other_person(self):
+        # 6 ảnh một người + 3 ảnh người khác lưu nhầm vào cùng mã -> bỏ 3 ảnh lạ
+        rng = np.random.default_rng(7)  # riêng, không làm lệch RNG dùng chung của các test khác
+        a, b = rng.normal(size=128), rng.normal(size=128)
+        a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
+        samples = [a + rng.normal(scale=0.01, size=128) for _ in range(6)]
+        samples += [b + rng.normal(scale=0.01, size=128) for _ in range(3)]
+        self.assertEqual(fr.consistent_sample_mask(samples).tolist(), [True] * 6 + [False] * 3)
+        self.assertTrue(fr.consistent_sample_mask(samples[:2]).all())
+
     def test_paths_are_isolated(self):
         self.assertNotEqual(paths.DATA_ROOT, paths.PROJECT_ROOT)
 

@@ -62,6 +62,9 @@ with summary_col:
             metric_col_1, metric_col_2 = st.columns(2)
             metric_col_1.metric("Số ảnh", train_result["num_images"])
             metric_col_2.metric("Số học sinh", train_result["num_people"])
+            for code, count in train_result.get("excluded_inconsistent", {}).items():
+                st.warning(f"{code}: bỏ qua {count} ảnh mẫu không cùng một người với các ảnh còn lại "
+                           "(có thể chụp nhầm người).")
 
             with st.expander("Mã học sinh trong mô hình"):
                 st.json(train_result["label_to_code"])

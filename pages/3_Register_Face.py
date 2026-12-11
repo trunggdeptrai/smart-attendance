@@ -11,7 +11,7 @@ from core.camera_stream import (
 )
 from core.live_camera import decode_camera_image, live_camera
 from core.face_detect import detect_faces
-from core.face_recognizer import train_model
+from core.face_recognizer import check_new_sample, train_model
 from core.save_face import crop_and_resize_face, save_face_image
 from streamlit.runtime.media_file_storage import MediaFileStorageError
 from core.paths import FACES_DIR
@@ -36,6 +36,8 @@ student_map = {row.student_code: row for row in students}
 student_code = st.selectbox(
     "Học sinh",
     list(student_map),
+    index=None,  # bắt chọn rõ ràng: mặc định chọn sẵn học sinh đầu danh sách từng làm lưu nhầm ảnh người khác
+    placeholder="Chọn học sinh cần đăng ký…",
     format_func=lambda value: (
         f"{value} · {student_map[value].full_name} ({student_map[value].class_name})"
     ),
@@ -233,11 +235,12 @@ with capture_tab:
                             f"hiện phát hiện {len(capture_faces)}."
                         ),
                     }
+                elif (problem := check_new_sample(
+                    face_crop := crop_and_resize_face(photo, capture_faces[0]), student_code
+                )):
+                    st.session_state["register_face_feedback"] = {"level": "warning", "text": problem}
                 else:
-                    save_face_image(
-                        student_code,
-                        crop_and_resize_face(photo, capture_faces[0]),
-                    )
+                    save_face_image(student_code, face_crop)
                     st.session_state["register_face_feedback"] = {
                         "level": "success",
                         "text": (
@@ -331,10 +334,12 @@ with upload_tab:
                 )
                 continue
             try:
-                save_face_image(
-                    student_code,
-                    crop_and_resize_face(image, faces[0]),
-                )
+                face_crop = crop_and_resize_face(image, faces[0])
+                problem = check_new_sample(face_crop, student_code)
+                if problem:
+                    skipped.append(f"{photo.name}: {problem}")
+                    continue
+                save_face_image(student_code, face_crop)
                 saved += 1
             except (OSError, ValueError, cv2.error) as error:
                 skipped.append(f"{photo.name}: không thể lưu ảnh ({error})")
@@ -357,6 +362,9 @@ if st.button("Huấn luyện mô hình", type="primary"):
             f"Mô hình đã cập nhật: {result['num_images']} ảnh, "
             f"{result['num_people']} học sinh."
         )
+        for code, count in result.get("excluded_inconsistent", {}).items():
+            st.warning(f"{code}: bỏ qua {count} ảnh mẫu không cùng một người với các ảnh còn lại "
+                       "(có thể chụp nhầm người). Nên xóa ảnh mẫu của học sinh này và đăng ký lại.")
     except (FileNotFoundError, ValueError, OSError) as error:
         st.error(f"Không thể huấn luyện mô hình: {error}")
 

@@ -5,8 +5,8 @@ import time
 
 import cv2
 import numpy as np
-import face_recognition
 
+from core.face_embed import ENCODER_NAME, embed_face
 from core.face_dataset import (
     count_images_per_employee,
     load_training_data,
@@ -20,17 +20,26 @@ LABEL_MAP_PATH = MODEL_DIR / "label_map.json"
 MODEL_METADATA_PATH = MODEL_DIR / "model_metadata.json"
 
 # Nguong nhan dien: distance <= threshold thi la match.
-# Ghi chu kiem chung: gia tri 0.48 duoc chon thu cong tren tap anh mau ban dau;
-# CHUA duoc kiem chung bang thuc nghiem co he thong. Dung research/evaluate_recognition.py
-# de do ty le nhan dung / nhan nham theo tung nguong truoc khi ket luan.
-DEFAULT_MATCH_THRESHOLD = 0.48
-STRICT_MATCH_THRESHOLD = 0.44
-SINGLE_PERSON_THRESHOLD = 0.50
-THRESHOLD_MARGIN = 0.03
+# Khoang cach Euclid giua vector SFace do dai 1: d = sqrt(2 - 2*cos).
+# Ghi chu kiem chung (11/12/2026, 81 anh cua 2 hoc sinh): hai hoc sinh khac nhau giong nhat cos 0.416
+# (d 1.081); anh cung nguoi kem nhat cos 0.512 (d 0.988). Nguong 1.05 (cos 0.45) nam giua.
+# Mau con nho (2 nguoi), can do them bang research/evaluate_recognition.py.
+DEFAULT_MATCH_THRESHOLD = 1.05
+STRICT_MATCH_THRESHOLD = 1.00
+SINGLE_PERSON_THRESHOLD = 1.05
+THRESHOLD_MARGIN = 0.06
+
+# Anh mau cua cung mot hoc sinh phai gan nhau. Anh xa nhom chinh (thuong la chup nham
+# nguoi khac vao ma nay) bi loai khi huan luyen va bi chan khi dang ky.
+SAMPLE_CONSISTENCY_DISTANCE = 1.2
+NEW_SAMPLE_MAX_MEDIAN = 1.25
+# Mat nghieng han cho vector dac trung khong tin cay (anh nghieng cua HS001 tung bi nhan thanh HS002):
+# tra Unknown thay vi doan. Anh nghieng vua (|lech| 0.5-0.7) van nhan dien binh thuong.
+MAX_YAW_RATIO = 0.8
 
 # Tham so phan loai Weighted K-NN va Margin Gap Check
 KNN_K = 3
-MARGIN_GAP_THRESHOLD = 0.04
+MARGIN_GAP_THRESHOLD = 0.08
 
 DEFAULT_CAMERA_PROFILES = {
     "0": {
@@ -92,6 +101,10 @@ def _load_model_cached(encodings_mtime_ns, label_map_mtime_ns, metadata_mtime_ns
     if MODEL_METADATA_PATH.exists():
         with open(MODEL_METADATA_PATH, "r", encoding="utf-8") as file:
             metadata.update(json.load(file))
+    if metadata.get("encoder") != ENCODER_NAME:
+        raise FileNotFoundError(
+            "Mô hình nhận diện được tạo bằng phiên bản cũ. Hãy huấn luyện lại mô hình."
+        )
 
     label_to_code = {int(key): value for key, value in label_to_code_raw.items()}
     metadata["default_threshold"] = float(
@@ -106,6 +119,42 @@ def _load_model_cached(encodings_mtime_ns, label_map_mtime_ns, metadata_mtime_ns
     )
 
     return known_encodings, known_labels, label_to_code, metadata
+
+
+def consistent_sample_mask(encodings, max_distance=SAMPLE_CONSISTENCY_DISTANCE):
+    """True cho anh thuoc nhom chinh (cach anh trung tam <= max_distance). Duoi 3 anh: giu het."""
+    enc = np.asarray(encodings, dtype=np.float64)
+    if len(enc) < 3:
+        return np.ones(len(enc), dtype=bool)
+    distances = np.linalg.norm(enc[:, None] - enc[None], axis=2)
+    neighbours = (distances <= max_distance).sum(axis=1)
+    # anh trung tam: nhieu lang gieng nhat, hoa thi chon anh co tong khoang cach nho nhat
+    center = min(range(len(enc)), key=lambda i: (-neighbours[i], distances[i].sum()))
+    return distances[center] <= max_distance
+
+
+def check_new_sample(face_image, student_code):
+    """Thong bao loi neu anh moi khong giong anh mau da co cua hoc sinh, hoac giong hoc sinh khac
+    (thuong do chon nham hoc sinh khi dang ky); None neu on hoac chua co mo hinh."""
+    try:
+        known_encodings, known_labels, label_to_code, _ = load_model()
+    except FileNotFoundError:
+        return None
+    encoding, _ = encode_face_crop(face_image)
+    if encoding is None or len(known_encodings) == 0:
+        return None
+    distances = np.linalg.norm(known_encodings - encoding, axis=1)
+    codes = np.array([label_to_code.get(label) for label in known_labels])
+    own = distances[codes == student_code]
+    if len(own) >= 3 and float(np.median(own)) > NEW_SAMPLE_MAX_MEDIAN:
+        return (f"Ảnh này không giống các ảnh mẫu đã có của {student_code} – "
+                "có thể đang chọn nhầm học sinh. Ảnh chưa được lưu.")
+    others = distances[codes != student_code]
+    if len(others) and others.min() < STRICT_MATCH_THRESHOLD - 0.05 and (len(own) == 0 or others.min() < own.min()):
+        other_code = codes[codes != student_code][int(np.argmin(others))]
+        return (f"Ảnh này giống học sinh {other_code} đã đăng ký – "
+                "kiểm tra lại học sinh đang chọn. Ảnh chưa được lưu.")
+    return None
 
 
 def _build_model_metadata(known_encodings, known_labels, label_to_code, images_per_employee):
@@ -173,6 +222,7 @@ def _build_model_metadata(known_encodings, known_labels, label_to_code, images_p
         )
 
     return {
+        "encoder": ENCODER_NAME,
         "default_threshold": DEFAULT_MATCH_THRESHOLD,
         "code_thresholds": code_thresholds,
         "images_per_employee": images_per_employee,
@@ -194,6 +244,18 @@ def train_model():
             "Chưa có ảnh khuôn mặt hợp lệ cho học sinh đang học. "
             "Hãy đăng ký ảnh trước khi huấn luyện."
         )
+
+    # Loai anh khong cung mot nguoi voi nhom chinh cua tung hoc sinh (anh van giu tren dia)
+    encodings = np.asarray(encodings, dtype=np.float64)
+    keep = np.ones(len(labels), dtype=bool)
+    excluded_inconsistent = {}
+    for label, code in label_to_code.items():
+        indices = np.where(labels == label)[0]
+        mask = consistent_sample_mask(encodings[indices])
+        if not mask.all():
+            keep[indices[~mask]] = False
+            excluded_inconsistent[code] = int((~mask).sum())
+    encodings, labels = encodings[keep], labels[keep]
 
     ensure_model_dir()
 
@@ -228,6 +290,7 @@ def train_model():
         "images_per_employee": images_per_employee,
         "code_thresholds": metadata["code_thresholds"],
         "camera_profiles": metadata["camera_profiles"],
+        "excluded_inconsistent": excluded_inconsistent,
     }
 
 
@@ -432,47 +495,30 @@ def classify_encoding(
     }
 
 
-def encode_face_crop(face_image, locate_mode="full_crop"):
-    """Tạo vector đặc trưng 128D từ ảnh khuôn mặt đã cắt (BGR hoặc xám).
+def encode_face_crop(face_image, locate_mode="yunet_align", max_yaw=None):
+    """Tạo vector đặc trưng 128 chiều (SFace, độ dài 1) từ ảnh khuôn mặt đã cắt (BGR hoặc xám).
 
-    locate_mode:
-    - "full_crop": dùng toàn bộ khung ảnh cắt làm vị trí khuôn mặt (mặc định
-      của ứng dụng, nhanh hơn vì bỏ qua bước dò HOG).
-    - "hog_redetect": dò lại khuôn mặt bằng HOG trong ảnh cắt (giống bước huấn
-      luyện); nếu không thấy thì quay về toàn khung. Dùng cho thực nghiệm.
+    Huấn luyện và nhận diện trực tiếp cùng dùng ``core.face_embed.embed_face``
+    (căn mặt theo mốc YuNet), nên vector luôn được mã hóa giống nhau.
+    ``locate_mode`` giữ để tương thích công cụ thực nghiệm cũ; mọi giá trị đều căn mặt bằng YuNet.
     Trả về (encoding hoặc None, lý do từ chối).
     """
+    if locate_mode not in {"yunet_align", "full_crop", "hog_redetect"}:
+        raise ValueError(f"Chế độ định vị không hợp lệ: {locate_mode}")
     if face_image is None or getattr(face_image, "size", 0) == 0:
         return None, "invalid_image"
-    if len(face_image.shape) == 2:
-        rgb_image = cv2.cvtColor(face_image, cv2.COLOR_GRAY2RGB)
-    else:
-        rgb_image = cv2.cvtColor(face_image, cv2.COLOR_BGR2RGB)
-
+    gray_img = face_image if face_image.ndim == 2 else cv2.cvtColor(face_image, cv2.COLOR_BGR2GRAY)
     # Anh qua dong nhat (den, trang, nhieu deu) -> tu choi som
-    gray_img = cv2.cvtColor(rgb_image, cv2.COLOR_RGB2GRAY)
     if float(np.std(gray_img)) < STD_MIN_CONTRAST:
         return None, "low_contrast"
-
-    face_locations = [(0, rgb_image.shape[1], rgb_image.shape[0], 0)]
-    if locate_mode == "hog_redetect":
-        detected = face_recognition.face_locations(rgb_image, model="hog")
-        if detected:
-            face_locations = [detected[0]]
-    elif locate_mode != "full_crop":
-        raise ValueError(f"Chế độ định vị không hợp lệ: {locate_mode}")
-
-    face_encs = face_recognition.face_encodings(rgb_image, face_locations)
-    if len(face_encs) == 0:
-        return None, "no_encoding"
-    return face_encs[0], ""
+    return embed_face(face_image, max_yaw=max_yaw)
 
 
 def predict_face(
     face_image,
     camera_index=None,
     strategy=STRATEGY_WEIGHTED_KNN,
-    locate_mode="full_crop",
+    locate_mode="yunet_align",
     threshold_override=None,
 ):
     """
@@ -485,7 +531,7 @@ def predict_face(
     started = time.perf_counter()
     known_encodings, known_labels, label_to_code, metadata = load_model()
 
-    face_encoding, reason = encode_face_crop(face_image, locate_mode=locate_mode)
+    face_encoding, reason = encode_face_crop(face_image, locate_mode=locate_mode, max_yaw=MAX_YAW_RATIO)
     if face_encoding is None:
         result = _unknown_result(reason=reason)
     else:

@@ -2,7 +2,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import face_recognition
+
+from core.face_embed import embed_face
 
 from core.paths import FACE_DATASET_DIR
 
@@ -91,22 +92,10 @@ def load_training_data(image_size=(200, 200), valid_employee_codes=None):
                 print(f"Cannot read image: {image_file}")
                 continue
 
-            # Convert BGR to RGB for face_recognition
-            rgb_image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-
-            # Detect face locations in the image
-            face_locations = face_recognition.face_locations(rgb_image, model="hog")
-
-            if len(face_locations) == 0:
-                # If no face detected, try the whole image as a face
-                # (because these are already cropped face images)
-                face_locations = [(0, rgb_image.shape[1], rgb_image.shape[0], 0)]
-
-            # Get encoding for the first (or only) face
-            face_encs = face_recognition.face_encodings(rgb_image, face_locations)
-
-            if len(face_encs) > 0:
-                encodings.append(face_encs[0])
+            # Cung ham ma hoa voi nhan dien truc tiep (SFace, can mat theo moc YuNet)
+            encoding, _ = embed_face(image)
+            if encoding is not None:
+                encodings.append(encoding)
                 labels.append(label_index)
 
     return encodings, np.array(labels), label_to_code, code_to_label

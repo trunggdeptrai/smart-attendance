@@ -18,6 +18,8 @@ REASON_LABELS = {
     "no_majority": "Không đạt đa số phiếu K-NN",
     "low_contrast": "Ảnh quá tối/đồng nhất",
     "no_encoding": "Không trích xuất được đặc trưng",
+    "turned_face": "Mặt nghiêng quá",
+    "no_face": "Không thấy mốc khuôn mặt",
     "invalid_image": "Ảnh không hợp lệ",
     "empty_model": "Mô hình rỗng",
 }
