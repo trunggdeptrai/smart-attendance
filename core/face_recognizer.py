@@ -21,12 +21,13 @@ MODEL_METADATA_PATH = MODEL_DIR / "model_metadata.json"
 
 # Nguong nhan dien: distance <= threshold thi la match.
 # Khoang cach Euclid giua vector SFace do dai 1: d = sqrt(2 - 2*cos).
-# Ghi chu kiem chung (11/12/2026, 81 anh cua 2 hoc sinh): hai hoc sinh khac nhau giong nhat cos 0.416
-# (d 1.081); anh cung nguoi kem nhat cos 0.512 (d 0.988). Nguong 1.05 (cos 0.45) nam giua.
-# Mau con nho (2 nguoi), can do them bang research/evaluate_recognition.py.
-DEFAULT_MATCH_THRESHOLD = 1.05
-STRICT_MATCH_THRESHOLD = 1.00
-SINGLE_PERSON_THRESHOLD = 1.05
+# Ghi chu kiem chung (11/12/2026): anh dang ky (81 anh, 2 hoc sinh) - hai nguoi khac nhau gan nhat d 1.081.
+# Camera truc tiep (1679 luot): hoc sinh that trung vi d 0.7-0.8; nguoi la trung vi ~1.10 nhung
+# thinh thoang mot khung tut xuong 0.95-1.05 (nhay ten o nguong 1.05) -> ha nguong con 0.95.
+# Mau con nho, can do them bang research/evaluate_recognition.py.
+DEFAULT_MATCH_THRESHOLD = 0.95
+STRICT_MATCH_THRESHOLD = 0.90
+SINGLE_PERSON_THRESHOLD = 0.95
 THRESHOLD_MARGIN = 0.06
 
 # Anh mau cua cung mot hoc sinh phai gan nhau. Anh xa nhom chinh (thuong la chup nham

@@ -44,6 +44,20 @@ class MultiFaceTests(unittest.TestCase):
         self.assertEqual(match_box((10, 10, 100, 100), results)["display_code"], "HS1")
         self.assertIsNone(match_box((150, 150, 40, 40), results))
 
+    def test_streak_counts_consecutive_matches_at_same_place(self):
+        # Một khung hình lỡ khớp (streak 1) chưa được hiện tên; khớp lại ở lượt sau mới đủ 2.
+        answers = iter([True, False, True, True])
+
+        def flaky(crop, camera_index=None):
+            ok = next(answers)
+            return {"is_match": ok, "display_code": "HS1" if ok else "Unknown", "confidence": 0.9}
+
+        frame = np.zeros((200, 200, 3), np.uint8)
+        faces = [(10, 10, 100, 100)]
+        recognizer = MultiFaceRecognizer(flaky, executor=ThreadPoolExecutor(1))
+        streaks = [wait_results(recognizer, frame, faces)[0][1]["streak"] for _ in range(4)]
+        self.assertEqual(streaks, [1, 0, 1, 2])
+
     def test_limits_faces_and_clears_when_empty(self):
         frame = np.zeros((100, 1000, 3), np.uint8)
         faces = [(i * 100, 0, 50 + i, 50 + i) for i in range(MAX_FACES + 2)]

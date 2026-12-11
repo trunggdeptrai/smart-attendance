@@ -487,6 +487,8 @@
         }
 
         function sendFrame() {
+          // Tab bị ẩn: không gửi khung hình (tránh dồn khung về server khi quay lại tab)
+          if (document.hidden) return;
           if (!stream || video.paused || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
               pendingCaptureRequestId) return;
           const image = drawCroppedFrame(

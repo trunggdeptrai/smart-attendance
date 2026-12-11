@@ -27,8 +27,9 @@ MODE_IN = "IN"
 MODE_OUT = "OUT"
 MODE_LABELS = {MODE_IN: "ĐIỂM DANH VÀO", MODE_OUT: "ĐIỂM DANH RA VỀ"}
 
-# Số lần nhận diện liên tiếp cùng một học sinh trước khi ghi (giảm nhận nhầm)
-REQUIRED_CONSECUTIVE = 2
+# Số lần nhận diện liên tiếp cùng một học sinh trước khi ghi (giảm nhận nhầm):
+# người lạ đôi khi lọt ngưỡng ở 1 khung hình, hiếm khi ở 3 khung liên tiếp.
+REQUIRED_CONSECUTIVE = 3
 # Các lần nhận diện phải nằm trong khoảng thời gian này (giây)
 CONSENSUS_WINDOW_SECONDS = 8.0
 # Sau khi xử lý một học sinh, bỏ qua mã đó trong khoảng này (giây) để không truy vấn/ghi lặp

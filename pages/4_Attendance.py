@@ -21,7 +21,7 @@ from core.camera_stream import clear_prediction_cache
 from core.face_detect import detect_faces
 from core.face_recognizer import predict_face
 from core.live_camera import decode_camera_image, live_camera
-from core.multi_face import MultiFaceRecognizer, match_box
+from core.multi_face import STABLE_ROUNDS, MultiFaceRecognizer, match_box
 from core.research_log import log_recognition_event, log_teacher_decision
 from core.save_face import crop_and_resize_face
 from core.timeutil import today_vn
@@ -173,7 +173,9 @@ def render_camera():
     for x, y, w, h in faces:
         prediction = match_box((x, y, w, h), results)
         label, color = "Đang nhận diện…", "#f4b400"
-        if prediction and prediction.get("is_match"):
+        if prediction and prediction.get("is_match") and prediction.get("streak", 0) < STABLE_ROUNDS:
+            pass  # mới khớp 1 lượt: vẫn "Đang nhận diện…", tránh nháy tên khi người lạ lỡ khớp 1 khung
+        elif prediction and prediction.get("is_match"):
             row = student_by_code.get(prediction.get("display_code"))
             if row is not None:
                 label, color = f"{row.student_code} · {row.full_name} · {row.class_name}", "#00d084"

@@ -13,6 +13,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 MAX_FACES = 4  # số khuôn mặt xử lý trong một lượt (ưu tiên mặt lớn, ở gần camera)
 EMPTY_FRAMES_GRACE = 5  # số khung hình không thấy mặt trước khi xóa kết quả cũ
+STABLE_ROUNDS = 2  # chỉ hiện tên khi cùng vị trí khớp cùng một học sinh ở ngần này lượt liên tiếp
 
 _executor = None
 _executor_lock = threading.Lock()
@@ -122,7 +123,17 @@ class MultiFaceRecognizer:
                 if self.executor is None:
                     _fallback_to_threads()
                 results.append((box, _unknown(error)))
-        self.pending, self.results = [], results
+        # Đếm số lượt liên tiếp cùng vị trí khớp cùng một mã ("streak") để giao diện
+        # không hiện tên khi chỉ một khung hình lỡ khớp (người lạ bị nháy tên học sinh).
+        stamped = []
+        for box, prediction in results:
+            prediction = dict(prediction)
+            previous = match_box(box, self.results)
+            code = prediction.get("display_code") if prediction.get("is_match") else None
+            same = previous is not None and previous.get("is_match") and previous.get("display_code") == code
+            prediction["streak"] = (previous.get("streak", 1) + 1 if same else 1) if code else 0
+            stamped.append((box, prediction))
+        self.pending, self.results = [], stamped
         return True
 
     def update(self, frame, faces, crop_fn, camera_index=None):
