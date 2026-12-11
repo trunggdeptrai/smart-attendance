@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import importlib
 import sqlite3
 import sys
@@ -15,6 +16,14 @@ REQUIRED_IMPORTS = {
     "face_recognition": "face-recognition and dlib",
     "openpyxl": "openpyxl",
 }
+# Mo hinh SFace (OpenCV Zoo, Apache-2.0). Ban bo cai gon khong kem tep nay: tai luc cai, kiem tra SHA-256.
+SFACE_PATH = PROJECT_ROOT / "assets" / "face_recognition_sface_2021dec.onnx"
+SFACE_URL = (
+    "https://github.com/opencv/opencv_zoo/raw/main/models/"
+    "face_recognition_sface/face_recognition_sface_2021dec.onnx"
+)
+SFACE_SHA256 = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
+SFACE_SIZE = 38696353
 REQUIRED_TABLES = {
     "attendance_logs",
     "classes",
@@ -38,6 +47,35 @@ def _check_imports() -> list[str]:
         else:
             print(f"[OK] Thư viện: {package_name}")
     return problems
+
+
+def _ensure_sface_model() -> list[str]:
+    if SFACE_PATH.is_file() and SFACE_PATH.stat().st_size == SFACE_SIZE:
+        print("[OK] Mô hình nhận diện SFace")
+        return []
+    print("[INFO] Đang tải mô hình nhận diện SFace (khoảng 37 MB, cần Internet)...")
+    import urllib.request
+
+    partial = SFACE_PATH.with_suffix(".onnx.part")
+    try:
+        SFACE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(SFACE_URL, timeout=60) as response, open(partial, "wb") as handle:
+            while chunk := response.read(1 << 20):
+                digest.update(chunk)
+                handle.write(chunk)
+        if digest.hexdigest() != SFACE_SHA256:
+            partial.unlink(missing_ok=True)
+            return ["Tệp mô hình SFace tải về không đúng (sai mã kiểm tra). Chạy lại khi mạng ổn định."]
+        partial.replace(SFACE_PATH)
+    except OSError as error:
+        partial.unlink(missing_ok=True)
+        return [
+            f"Không tải được mô hình SFace ({error}). Kiểm tra Internet rồi chạy lại; "
+            f"hoặc chép tệp {SFACE_PATH.name} vào thư mục assets."
+        ]
+    print("[OK] Đã tải mô hình nhận diện SFace")
+    return []
 
 
 def _check_database(database_path: Path) -> list[str]:
@@ -169,6 +207,7 @@ def main() -> int:
         )
 
     problems.extend(_check_imports())
+    problems.extend(_ensure_sface_model())
     try:
         import cv2
 
